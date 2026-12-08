@@ -168,7 +168,7 @@ terraform -chdir=terraform output notebook_url
 Open that URL, then click `Open JupyterLab`. Start a `Terminal` and run exactly:
 
 ```bash
-cd ~/SageMaker/propval-mlops-a03 && source activate python3 && pip install -q "numpy<2" "scikit-learn==1.2.1" "sagemaker>=2.200,<3" && python aws/notebook_train_and_deploy.py
+cd ~/SageMaker/propval-mlops-a03 && git pull && source activate python3 && pip install -q "numpy<2" "scikit-learn==1.2.1" "sagemaker>=2.200,<3" && python aws/notebook_train_and_deploy.py --s3-data s3://sagemaker-ap-southeast-2-372811096748/propval-a03/data/
 ```
 
 The `python3` conda environment is the default one on `notebook-al2023-v1`. The pip

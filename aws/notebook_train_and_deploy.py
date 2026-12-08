@@ -2,13 +2,19 @@
 
 Run this from the cloned repository root on the notebook instance:
 
-    cd ~/SageMaker/propval-mlops-a03 && source activate python3 \
+    cd ~/SageMaker/propval-mlops-a03 && git pull && source activate python3 \
         && pip install -q "numpy<2" "scikit-learn==1.2.1" "sagemaker>=2.200,<3" \
-        && python aws/notebook_train_and_deploy.py
+        && python aws/notebook_train_and_deploy.py \
+            --s3-data s3://sagemaker-ap-southeast-2-372811096748/propval-a03/data/
 
-The script rebuilds the deterministic 60/20/10/10 split, trains the winning
-HistGradientBoosting pipeline, writes model.tar.gz to the default SageMaker
-session bucket, deploys it as a serverless endpoint, and invokes it once.
+The script loads the existing deterministic 60/20/10/10 split CSVs (the same
+files the Airflow DAG uses), trains the winning HistGradientBoosting pipeline,
+writes model.tar.gz to the default SageMaker session bucket, deploys it as a
+serverless endpoint, and invokes it once.
+
+No dataset download is attempted: sklearn 1.2.1's fetch_california_housing
+points at a dead figshare URL that now returns HTTP 403, so the split CSVs are
+read from --data-dir, optionally synced from S3 first via --s3-data.
 """
 
 from __future__ import annotations
@@ -28,7 +34,6 @@ import pandas as pd
 import sagemaker
 from sagemaker.serverless import ServerlessInferenceConfig
 from sagemaker.sklearn.model import SKLearnModel
-from sklearn.datasets import fetch_california_housing
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
@@ -77,23 +82,70 @@ def ensure_sklearn_version() -> None:
         )
 
 
-def split_dataset(seed: int = 42) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Rebuild the same 60/20/10/10 split as include/ml/load_data.py."""
-    dataset = fetch_california_housing(as_frame=True)
-    df = dataset.frame.copy()
+SPLIT_FILES = ("baseline_train.csv", "new_batch.csv", "eval_holdout.csv")
 
-    rng = np.random.default_rng(seed)
-    shuffled_index = rng.permutation(len(df))
-    df = df.iloc[shuffled_index].reset_index(drop=True)
 
-    n = len(df)
-    n_base = int(n * 0.60)
-    n_new = int(n * 0.20)
-    n_eval = int(n * 0.10)
+def download_splits_from_s3(s3_data: str, data_dir: Path, boto_session) -> None:
+    """Download the three split CSVs from an S3 prefix into data_dir."""
+    s3 = boto_session.client("s3")
+    prefix = s3_data[len("s3://") :].strip("/")
+    bucket, _, key_prefix = prefix.partition("/")
+    if not bucket or not key_prefix:
+        sys.exit(f"Invalid --s3-data URI: {s3_data!r}")
 
-    baseline = df.iloc[:n_base]
-    new_batch = df.iloc[n_base : n_base + n_new]
-    eval_holdout = df.iloc[n_base + n_new : n_base + n_new + n_eval]
+    data_dir.mkdir(parents=True, exist_ok=True)
+    for name in SPLIT_FILES:
+        uri = f"s3://{bucket}/{key_prefix.rstrip('/')}/{name}"
+        print(f"Downloading {uri}")
+        s3.download_file(bucket, f"{key_prefix.rstrip('/')}/{name}", str(data_dir / name))
+        print(f"S3 data used: {uri}")
+
+
+def load_splits(
+    data_dir: Path, s3_data: str = "", boto_session=None
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Load the existing 60/20/10/10 split (same files the Airflow DAG uses).
+
+    The California housing dataset is NOT downloaded: sklearn 1.2.1's
+    fetch_california_housing uses a dead figshare URL (HTTP 403). If
+    --s3-data is given, the three split CSVs are first downloaded from that
+    S3 prefix into --data-dir.
+    """
+    if s3_data:
+        if not s3_data.startswith("s3://"):
+            sys.exit(f"--s3-data must be an s3:// URI, got: {s3_data!r}")
+        download_splits_from_s3(s3_data, data_dir, boto_session or boto3.Session())
+
+    missing = [name for name in SPLIT_FILES if not (data_dir / name).is_file()]
+    if missing:
+        sys.exit(
+            f"Missing split file(s) {missing} in {data_dir}/.\n"
+            "The notebook no longer downloads the California housing dataset "
+            "(sklearn 1.2.1 fetch_california_housing fails with HTTP 403 on "
+            "the retired figshare URL).\n"
+            "Fix: upload baseline_train.csv, new_batch.csv and "
+            "eval_holdout.csv to S3 and pass --s3-data, or generate them "
+            "locally with:\n"
+            "  python include/ml/load_data.py --output-dir data --seed 42\n"
+            "then copy them into the notebook and use --data-dir."
+        )
+
+    baseline = pd.read_csv(data_dir / "baseline_train.csv")
+    new_batch = pd.read_csv(data_dir / "new_batch.csv")
+    eval_holdout = pd.read_csv(data_dir / "eval_holdout.csv")
+
+    required = set(FEATURE_COLUMNS) | {TARGET_COLUMN}
+    for split_name, frame in (
+        ("baseline_train", baseline),
+        ("new_batch", new_batch),
+        ("eval_holdout", eval_holdout),
+    ):
+        absent = required - set(frame.columns)
+        if absent:
+            sys.exit(
+                f"{split_name} is missing expected columns {sorted(absent)}; "
+                f"found {list(frame.columns)}"
+            )
 
     train_df = pd.concat([baseline, new_batch], ignore_index=True)
     return train_df, eval_holdout
@@ -172,6 +224,23 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="AWS region (default: the notebook instance region).",
     )
+    parser.add_argument(
+        "--data-dir",
+        default="data",
+        help=(
+            "Local directory holding baseline_train.csv, new_batch.csv and "
+            "eval_holdout.csv (default: data)."
+        ),
+    )
+    parser.add_argument(
+        "--s3-data",
+        default="",
+        help=(
+            "Optional s3:// prefix holding the three split CSVs; they are "
+            "downloaded into --data-dir before training "
+            "(e.g. s3://sagemaker-ap-southeast-2-372811096748/propval-a03/data/)."
+        ),
+    )
     return parser.parse_args()
 
 
@@ -184,7 +253,11 @@ def main() -> None:
     )
     sagemaker_session = sagemaker.Session(boto_session=boto_session)
 
-    train_df, eval_holdout = split_dataset(seed=42)
+    train_df, eval_holdout = load_splits(
+        data_dir=Path(args.data_dir),
+        s3_data=args.s3_data,
+        boto_session=boto_session,
+    )
     print(f"Training rows: {len(train_df):,} | eval rows: {len(eval_holdout):,}")
 
     model = build_pipeline(random_state=42)
