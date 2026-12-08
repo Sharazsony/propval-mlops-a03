@@ -1,0 +1,42 @@
+# Astro / Airflow local state
+.astro/
+airflow.db
+airflow.cfg
+logs/
+webserver_config.py
+airflow-webserver.pid
+
+# Virtual environments
+.venv/
+venv/
+
+# Secrets and credentials — never commit these.
+.env
+*.pem
+*.pem.*
+aws/credentials*
+terraform/*.tfstate*
+terraform/.terraform/
+.terraform.lock.hcl
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Generated data and model artifacts (kept out of Git; see data/.gitkeep and
+# artifacts/.gitkeep for the folder placeholders).
+data/*
+!data/.gitkeep
+artifacts/*
+!artifacts/.gitkeep
+
+# OS / editor noise
+.DS_Store
+*.swp
+
+# Kiro agent config
+.kiro/
+
+# local assignment notes
+.brief/

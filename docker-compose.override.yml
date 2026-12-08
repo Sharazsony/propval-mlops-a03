@@ -1,0 +1,24 @@
+# Mount the repository data/ and artifacts/ folders into the Astro containers
+# so the retraining/promotion DAG writes are visible to the FastAPI service
+# running on the host (and vice versa).
+
+services:
+  api-server:
+    volumes:
+      - ./data:/usr/local/airflow/data
+      - ./artifacts:/usr/local/airflow/artifacts
+
+  scheduler:
+    volumes:
+      - ./data:/usr/local/airflow/data
+      - ./artifacts:/usr/local/airflow/artifacts
+
+  dag-processor:
+    volumes:
+      - ./data:/usr/local/airflow/data
+      - ./artifacts:/usr/local/airflow/artifacts
+
+  triggerer:
+    volumes:
+      - ./data:/usr/local/airflow/data
+      - ./artifacts:/usr/local/airflow/artifacts
