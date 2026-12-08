@@ -40,3 +40,9 @@ artifacts/*
 
 # local assignment notes
 .brief/
+
+# terraform local inputs and saved plans (contain your IP)
+terraform/terraform.tfvars
+terraform/*.tfplan
+terraform/tf.plan
+terraform/lambda_function.zip

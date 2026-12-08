@@ -68,8 +68,8 @@ def main() -> None:
     parser.add_argument("--region", default="ap-southeast-2", help="AWS region (default: ap-southeast-2).")
     parser.add_argument(
         "--instance-type",
-        default="ml.m5.large",
-        help="Training instance type (default: ml.m5.large).",
+        default="ml.m5.xlarge",
+        help="Training instance type (default: ml.m5.xlarge).",
     )
     parser.add_argument(
         "--endpoint-name",

@@ -3,5 +3,5 @@
 streamlit==1.68.0
 httpx==0.29.0
 requests==2.34.2
-sagemaker==3.31.0
+sagemaker==2.257.8
 python-dotenv==1.2.4
