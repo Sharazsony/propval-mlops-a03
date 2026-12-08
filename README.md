@@ -182,6 +182,7 @@ terraform output ssh_command
 terraform output api_docs_url
 terraform output lambda_function_url
 terraform output sagemaker_role_arn
+terraform output notebook_url
 ```
 
 The instance boots and cloud-init installs Docker and clones `repo_url` into
@@ -204,19 +205,42 @@ python client/test_client.py --base-url http://<EC2_PUBLIC_IP>:8000
 
 ### 6.2 SageMaker training and serverless endpoint
 
-Make sure `data/baseline_train.csv` and `data/new_batch.csv` exist. Then run
-from the repository root:
+This account has quota 0 for every training-job instance type, so the model is
+trained on the Free Tier notebook instance that Terraform creates
+(`propval-a03-notebook`, `ml.t3.medium`). Terraform also associates a code
+repository that clones this repo into the notebook when it starts.
+
+Open the notebook console page:
+
+```bash
+terraform -chdir=terraform output notebook_url
+```
+
+Click `Open JupyterLab`, start a `Terminal`, and run exactly:
+
+```bash
+cd ~/SageMaker/propval-mlops-a03 && source activate python3 && pip install -q "numpy<2" "scikit-learn==1.2.1" "sagemaker>=2.200,<3" && python aws/notebook_train_and_deploy.py
+```
+
+The `python3` environment is the default conda env on `notebook-al2-v3`. The
+scikit-learn pin is required because the SageMaker sklearn `1.2-1` serving
+container ships scikit-learn 1.2.1; the script refuses to run with any other
+version. It rebuilds the deterministic 60/20/10/10 split, trains the
+HistGradientBoosting pipeline on `baseline_train + new_batch`, prints
+RMSE/MAE/R2 on `eval_holdout`, uploads `model.tar.gz` to
+`s3://<default-bucket>/propval-a03/model/`, and deploys the serverless endpoint
+`propval-housing-serverless` with 2048 MB memory and `max_concurrency=2`. It
+then invokes the endpoint once with boto3 and prints the prediction and latency.
+
+`aws/run_sagemaker_job.py` is kept as the training-job variant (needs training
+quota). On an account with training quota it does the same work with a managed
+Training Job:
 
 ```bash
 python aws/run_sagemaker_job.py \
   --role-arn "$(terraform -chdir=terraform output -raw sagemaker_role_arn)" \
   --region ap-southeast-2
 ```
-
-The script merges both training splits, uploads the CSV to the default
-SageMaker session bucket, trains `aws/sagemaker_train.py` with the sklearn
-`1.2-1` framework, and deploys a serverless endpoint with 2048 MB memory and
-`max_concurrency=2`. It prints the endpoint name (`propval-housing-serverless`).
 
 ### 6.3 Invoke the endpoint
 
@@ -256,17 +280,20 @@ ssh -i ~/.ssh/propval-a03 ubuntu@<EC2_PUBLIC_IP> 'docker rm -f propval-api && do
 
 ### 6.5 Teardown
 
-Remove the SageMaker endpoint, Function URL config, and stop EC2:
+Remove the SageMaker endpoint, Function URL config, stop the notebook instance
+and EC2:
 
 ```bash
 bash aws/teardown.sh \
   --endpoint-name propval-housing-serverless \
   --lambda-function-name propval-proxy \
+  --notebook-name propval-a03-notebook \
   --region ap-southeast-2
 ```
 
 The script finds the endpoint config and model automatically and prints what
-is left. Then remove the Terraform-managed resources:
+is left. Then remove the Terraform-managed resources (this also deletes the
+notebook instance and code repository):
 
 ```bash
 terraform -chdir=terraform destroy

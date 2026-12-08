@@ -104,17 +104,18 @@ Initializing provider plugins...
 Terraform has been successfully initialized!
 ```
 
-`apply` prints a plan with `Plan: 13 to add, 0 to change, 0 to destroy.` and
-asks `Enter a value:`. Type `yes`. After about a minute:
+`apply` prints a plan with `Plan: 16 to add, 0 to change, 0 to destroy.` and
+asks `Enter a value:`. Type `yes`. After a minute or two:
 
 ```
-Apply complete! Resources: 13 added, 0 changed, 0 destroyed.
+Apply complete! Resources: 16 added, 0 changed, 0 destroyed.
 
 Outputs:
 
 api_docs_url = "http://<ec2-ip>:8000/docs"
 ec2_public_ip = "<ec2-ip>"
 lambda_function_url = "https://<id>.lambda-url.ap-southeast-2.on.aws/"
+notebook_url = "https://ap-southeast-2.console.aws.amazon.com/sagemaker/home?region=ap-southeast-2#/notebook-instances/propval-a03-notebook"
 sagemaker_role_arn = "arn:aws:iam::<account-id>:role/propval-a03-sagemaker-role"
 ssh_command = "ssh -i /home/<you>/.ssh/propval-a03 ubuntu@<ec2-ip>"
 ```
@@ -153,30 +154,53 @@ That image already contains the champion model, so no `scp` is needed. The
 Screenshot: report 7(b), EC2 summary and Security Group. Keep the apply output
 and the SSH build/run output for the appendix.
 
-## Step 4 - train on SageMaker and deploy the serverless endpoint
+## Step 4 - train on the SageMaker notebook instance and deploy the endpoint
+
+This account has quota 0 for every training-job instance type, but it does have
+quota for notebook usage. `terraform apply` in step 3 created the notebook
+instance `propval-a03-notebook` (ml.t3.medium) and a code repository that clones
+this repo into it. Get the console link with:
 
 ```bash
-python aws/run_sagemaker_job.py --role-arn "$(terraform -chdir=terraform output -raw sagemaker_role_arn)" --region ap-southeast-2
+terraform -chdir=terraform output notebook_url
 ```
 
-Expected output (takes 10 to 20 minutes):
+Open that URL, then click `Open JupyterLab`. Start a `Terminal` and run exactly:
 
-```
-Merged 16,512 rows into /tmp/propval-train-.../train.csv
-Uploaded training data to s3://sagemaker-ap-southeast-2-<account-id>/propval/training/train.csv
-...
-Training seconds: <n>
-Billable seconds: <n>
-Completed - Training job completed
-Training job finished: <job-name>
-Serverless endpoint is ready: propval-housing-serverless
-Model artifact: s3://sagemaker-ap-southeast-2-<account-id>/propval/output/<job-name>/output/model.tar.gz
+```bash
+cd ~/SageMaker/propval-mlops-a03 && source activate python3 && pip install -q "numpy<2" "scikit-learn==1.2.1" "sagemaker>=2.200,<3" && python aws/notebook_train_and_deploy.py
 ```
 
-In the console, the endpoint `propval-housing-serverless` in `ap-southeast-2`
-should move to status `InService`.
+The `python3` conda environment is the default one on `notebook-al2-v3`. The pip
+line is required: the SageMaker scikit-learn `1.2-1` serving container ships
+scikit-learn 1.2.1, so the model has to be pickled with the same version or the
+endpoint fails to load it. The script checks this at startup and stops with that
+exact command if the version is wrong.
 
-Screenshot: report 6(a), the endpoint status `InService` in the console.
+Expected output (the first run takes a few minutes while the endpoint deploys):
+
+```
+Training rows: 16,512 | eval rows: 2,064
+Evaluation on eval_holdout:
+  RMSE: <n>
+  MAE : <n>
+  R2  : <n>
+Serving self-check: {"predictions": [<n>]}
+Model tarball uploaded to: s3://sagemaker-ap-southeast-2-<account-id>/propval-a03/model/model.tar.gz
+Deploying serverless endpoint: propval-housing-serverless
+Endpoint name  : propval-housing-serverless
+Endpoint status: InService
+Invocation latency: <n> ms
+Prediction        : {"predictions": [2.4137]}
+```
+
+The model tarball line is your evidence that `model.tar.gz` is in the default
+`sagemaker-ap-southeast-2-<account-id>` bucket. In the console, the endpoint
+`propval-housing-serverless` in `ap-southeast-2` should move to status
+`InService`.
+
+Screenshot: report 6(a), the endpoint status `InService` in the console, and the
+script output showing the S3 URI, endpoint status and prediction.
 
 ## Step 5 - invoke the SageMaker endpoint with boto3
 
@@ -316,8 +340,8 @@ log line.
 
 ## Step 9 - tear everything down
 
-Remove the SageMaker endpoint, endpoint config, model, Function URL config and
-stop EC2:
+Remove the SageMaker endpoint, endpoint config, model and Function URL config,
+then stop the notebook instance and EC2:
 
 ```bash
 bash aws/teardown.sh --region ap-southeast-2
@@ -327,6 +351,7 @@ Expected output:
 
 ```
 Region: ap-southeast-2
+Stopping SageMaker notebook instance: propval-a03-notebook (InService)
 Removing SageMaker endpoint: propval-housing-serverless
 Removing SageMaker endpoint config: propval-housing-serverless-...
 Removing SageMaker model: propval-housing-serverless-...
@@ -343,17 +368,18 @@ remove the Terraform-managed resources:
 terraform -chdir=terraform destroy
 ```
 
-Expected output: `Plan: 0 to add, 0 to change, 13 to destroy.`, the
+Expected output: `Plan: 0 to add, 0 to change, 16 to destroy.`, the
 `Enter a value:` prompt (type `yes`), then
-`Destroy complete! Resources: 13 destroyed.`
+`Destroy complete! Resources: 16 destroyed.` This also deletes the notebook
+instance and the code repository.
 
 Finally, prove nothing is left:
 
 ```bash
-aws sagemaker list-endpoints --region ap-southeast-2 --query "Endpoints[?contains(EndpointName, 'propval')].[EndpointName, EndpointStatus]" --output table; aws ec2 describe-instances --region ap-southeast-2 --filters "Name=tag:Project,Values=propval-a03" --query "Reservations[].Instances[].[InstanceId, State.Name]" --output table; aws lambda list-functions --region ap-southeast-2 --query "Functions[?contains(FunctionName, 'propval')].[FunctionName, Runtime]" --output table
+aws sagemaker list-endpoints --region ap-southeast-2 --query "Endpoints[?contains(EndpointName, 'propval')].[EndpointName, EndpointStatus]" --output table; aws sagemaker list-notebook-instances --region ap-southeast-2 --query "NotebookInstances[?contains(NotebookInstanceName, 'propval')].[NotebookInstanceName, NotebookInstanceStatus]" --output table; aws ec2 describe-instances --region ap-southeast-2 --filters "Name=tag:Project,Values=propval-a03" --query "Reservations[].Instances[].[InstanceId, State.Name]" --output table; aws lambda list-functions --region ap-southeast-2 --query "Functions[?contains(FunctionName, 'propval')].[FunctionName, Runtime]" --output table
 ```
 
-Expected output: three empty tables, no rows. A terminated instance can show as
+Expected output: four empty tables, no rows. A terminated instance can show as
 `terminated` for a minute or two; wait and run it again. The SageMaker training
 bucket still holds `train.csv` and `model.tar.gz` (a few MB, well inside the
 Free Tier). If you want it gone too, run:

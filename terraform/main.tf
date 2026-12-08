@@ -187,6 +187,59 @@ resource "aws_iam_role_policy" "sagemaker_s3" {
   })
 }
 
+# The notebook script creates the endpoint with its own role, so it has to be
+# allowed to pass that role to SageMaker.
+resource "aws_iam_role_policy" "sagemaker_passrole" {
+  name = "${var.project_name}-sagemaker-passrole"
+  role = aws_iam_role.sagemaker.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = "iam:PassRole"
+        Resource = aws_iam_role.sagemaker.arn
+      }
+    ]
+  })
+}
+
+# ---------------------------------------------------------------------------
+# SageMaker notebook instance that trains the model
+#
+# Quota for training-job instances is 0 in this account, but ml.t3.medium for
+# notebook usage is available. The code repository clones the public repo into
+# ~/SageMaker/propval-mlops-a03 when the notebook starts.
+# ---------------------------------------------------------------------------
+
+resource "aws_sagemaker_code_repository" "propval" {
+  code_repository_name = "propval-mlops-a03"
+
+  git_config {
+    repository_url = var.repo_url
+    branch         = "main"
+  }
+
+  tags = {
+    Project = var.project_name
+  }
+}
+
+resource "aws_sagemaker_notebook_instance" "propval" {
+  name                    = "${var.project_name}-notebook"
+  instance_type           = "ml.t3.medium"
+  role_arn                = aws_iam_role.sagemaker.arn
+  volume_size             = 5
+  default_code_repository = aws_sagemaker_code_repository.propval.code_repository_name
+  platform_identifier     = "notebook-al2-v3"
+
+  tags = {
+    Name    = "${var.project_name}-notebook"
+    Project = var.project_name
+  }
+}
+
 # ---------------------------------------------------------------------------
 # Lambda proxy + Function URL
 # ---------------------------------------------------------------------------

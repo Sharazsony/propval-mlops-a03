@@ -19,6 +19,11 @@ output "lambda_function_url" {
 }
 
 output "sagemaker_role_arn" {
-  description = "Role ARN to pass to aws/run_sagemaker_job.py."
+  description = "Role ARN used by SageMaker training and serving."
   value       = aws_iam_role.sagemaker.arn
+}
+
+output "notebook_url" {
+  description = "Open the SageMaker notebook instance in the console."
+  value       = "https://${var.aws_region}.console.aws.amazon.com/sagemaker/home?region=${var.aws_region}#/notebook-instances/${aws_sagemaker_notebook_instance.propval.name}"
 }

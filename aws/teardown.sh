@@ -5,13 +5,14 @@
 #
 # Resource names can be passed as flags or environment variables:
 #   SAGEMAKER_ENDPOINT_NAME, SAGEMAKER_ENDPOINT_CONFIG_NAME, SAGEMAKER_MODEL_NAME,
-#   LAMBDA_FUNCTION_NAME, EC2_INSTANCE_ID, AWS_REGION
+#   SAGEMAKER_NOTEBOOK_NAME, LAMBDA_FUNCTION_NAME, EC2_INSTANCE_ID, AWS_REGION
 
 set -u
 
 ENDPOINT_NAME="${SAGEMAKER_ENDPOINT_NAME:-propval-housing-serverless}"
 ENDPOINT_CONFIG_NAME="${SAGEMAKER_ENDPOINT_CONFIG_NAME:-}"
 MODEL_NAME="${SAGEMAKER_MODEL_NAME:-}"
+NOTEBOOK_NAME="${SAGEMAKER_NOTEBOOK_NAME:-propval-a03-notebook}"
 LAMBDA_FUNCTION_NAME="${LAMBDA_FUNCTION_NAME:-propval-proxy}"
 INSTANCE_ID="${EC2_INSTANCE_ID:-}"
 REGION="${AWS_REGION:-ap-southeast-2}"
@@ -23,6 +24,7 @@ Usage: bash aws/teardown.sh [options]
   --endpoint-name NAME          SageMaker endpoint (default: propval-housing-serverless)
   --endpoint-config-name NAME   Endpoint config (default: read from the endpoint)
   --model-name NAME             SageMaker model (default: read from the endpoint config)
+  --notebook-name NAME          SageMaker notebook instance (default: propval-a03-notebook)
   --lambda-function-name NAME   Lambda function (default: propval-proxy)
   --instance-id ID              EC2 instance id (default: find by Project=propval-a03)
   --region REGION               AWS region (default: ap-southeast-2)
@@ -35,6 +37,7 @@ while [ $# -gt 0 ]; do
     --endpoint-name) ENDPOINT_NAME="$2"; shift 2 ;;
     --endpoint-config-name) ENDPOINT_CONFIG_NAME="$2"; shift 2 ;;
     --model-name) MODEL_NAME="$2"; shift 2 ;;
+    --notebook-name) NOTEBOOK_NAME="$2"; shift 2 ;;
     --lambda-function-name) LAMBDA_FUNCTION_NAME="$2"; shift 2 ;;
     --instance-id) INSTANCE_ID="$2"; shift 2 ;;
     --region) REGION="$2"; shift 2 ;;
@@ -49,6 +52,18 @@ if ! command -v aws >/dev/null 2>&1; then
 fi
 
 echo "Region: ${REGION}"
+
+# Stop the notebook instance first so it stops billing while the rest is removed.
+NOTEBOOK_STATUS="$(aws sagemaker describe-notebook-instance \
+  --notebook-instance-name "${NOTEBOOK_NAME}" --region "${REGION}" \
+  --query "NotebookInstanceStatus" --output text 2>/dev/null || true)"
+if [ -n "${NOTEBOOK_STATUS}" ] && [ "${NOTEBOOK_STATUS}" != "None" ]; then
+  echo "Stopping SageMaker notebook instance: ${NOTEBOOK_NAME} (${NOTEBOOK_STATUS})"
+  aws sagemaker stop-notebook-instance --notebook-instance-name "${NOTEBOOK_NAME}" --region "${REGION}" \
+    || echo "Could not stop notebook instance ${NOTEBOOK_NAME}."
+else
+  echo "No SageMaker notebook instance named ${NOTEBOOK_NAME}."
+fi
 
 # The SageMaker SDK names the config and model automatically, so look them up
 # from the endpoint before it is deleted unless the caller supplied them.
@@ -108,6 +123,9 @@ aws sagemaker list-endpoints --region "${REGION}" \
   --output table 2>/dev/null || true
 aws sagemaker list-models --region "${REGION}" \
   --query "Models[?contains(ModelName, 'propval')].[ModelName, CreationTime]" \
+  --output table 2>/dev/null || true
+aws sagemaker list-notebook-instances --region "${REGION}" \
+  --query "NotebookInstances[?contains(NotebookInstanceName, 'propval')].[NotebookInstanceName, NotebookInstanceStatus]" \
   --output table 2>/dev/null || true
 aws lambda list-functions --region "${REGION}" \
   --query "Functions[?contains(FunctionName, 'propval')].[FunctionName, Runtime, LastModified]" \
