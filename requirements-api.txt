@@ -1,0 +1,10 @@
+# Lean dependency set for the FastAPI container image (python:3.12.8-slim).
+fastapi==0.165.2
+uvicorn==0.56.0
+pydantic==2.14.4
+joblib==1.6.0
+numpy==2.4.2
+pandas==2.3.3
+scikit-learn==1.9.1
+boto3==1.44.19
+python-dotenv==1.2.4

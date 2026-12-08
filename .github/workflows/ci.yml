@@ -1,0 +1,193 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  test:
+    name: Test and build champion
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements-api.txt
+            requirements-dev.txt
+
+      # requirements-dev.txt pulls streamlit and sagemaker, which the tests do
+      # not need. Install the API set plus the one client dependency (requests).
+      - name: Install API and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-api.txt requests==2.34.2
+
+      - name: Build the deterministic dataset split
+        run: python include/ml/load_data.py --output-dir data --seed 42
+
+      - name: Train the champion Ridge model
+        run: |
+          python include/ml/train.py \
+            --data-path data/baseline_train.csv \
+            --model-name ridge \
+            --output-path artifacts/champion/model.joblib
+
+      - name: Evaluate the champion model
+        run: |
+          python include/ml/evaluate.py \
+            --model-path artifacts/champion/model.joblib \
+            --eval-path data/eval_holdout.csv \
+            --metrics-path artifacts/champion/metrics.json \
+            --model-version 1.0.0 \
+            --model-family Ridge
+
+      - name: Byte-compile every Python module
+        run: |
+          python -m py_compile $(find app include frontend client aws dags -name '*.py' -not -path '*/__pycache__/*')
+
+      # Always print the server log, even when the client exits non-zero.
+      - name: Boot the API and run the contract test client
+        run: |
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 > uvicorn.log 2>&1 &
+          API_PID=$!
+          trap 'echo "--- uvicorn log (tail) ---"; tail -n 50 uvicorn.log; kill $API_PID 2>/dev/null || true' EXIT
+
+          for attempt in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1; then
+              echo "API is healthy after $attempt attempt(s)"
+              break
+            fi
+            sleep 2
+          done
+
+          curl -sf http://127.0.0.1:8000/health
+          echo
+          python client/test_client.py --base-url http://127.0.0.1:8000
+
+      - name: Upload the champion model
+        uses: actions/upload-artifact@v4
+        with:
+          name: champion-model
+          path: artifacts/champion
+          retention-days: 7
+          if-no-files-found: error
+
+  terraform:
+    name: Terraform checks
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform 1.9.x
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.x"
+
+      - name: Check formatting
+        run: terraform fmt -check -recursive terraform
+
+      - name: Initialize without a backend
+        run: terraform -chdir=terraform init -backend=false
+
+      - name: Validate the configuration
+        run: terraform -chdir=terraform validate
+
+  docker:
+    name: Build and smoke-test the image
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Download the champion model
+        uses: actions/download-artifact@v4
+        with:
+          name: champion-model
+          path: artifacts/champion
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve the image tag
+        id: meta
+        run: echo "short_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push the API image
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: api
+          push: true
+          tags: |
+            ghcr.io/sharazsony/propval-api:sha-${{ steps.meta.outputs.short_sha }}
+            ghcr.io/sharazsony/propval-api:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build the API image without pushing (pull requests and other refs)
+        if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: api
+          load: true
+          tags: |
+            ghcr.io/sharazsony/propval-api:sha-${{ steps.meta.outputs.short_sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Boot the image and check /health and /predict
+        run: |
+          IMAGE="ghcr.io/sharazsony/propval-api:sha-${{ steps.meta.outputs.short_sha }}"
+          docker rm -f propval-api >/dev/null 2>&1 || true
+
+          # On pull requests the image was loaded locally; on main it was only
+          # pushed, so pull it back before running.
+          if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+            docker pull "$IMAGE"
+          fi
+
+          docker run -d --name propval-api -p 8000:8000 -e INFERENCE_MODE=local "$IMAGE"
+
+          for attempt in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1; then
+              echo "API is healthy after $attempt attempt(s)"
+              break
+            fi
+            sleep 2
+          done
+
+          HEALTH_CODE=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/health)
+          PREDICT_CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8000/predict \
+            -H 'Content-Type: application/json' \
+            -d '{"MedInc":8.3252,"HouseAge":41,"AveRooms":6.9841,"AveBedrms":1.0238,"Population":322,"AveOccup":2.5556,"Latitude":37.88,"Longitude":-122.23}')
+          echo "health=$HEALTH_CODE predict=$PREDICT_CODE"
+
+          docker logs propval-api || true
+          docker rm -f propval-api >/dev/null 2>&1 || true
+
+          test "$HEALTH_CODE" = "200"
+          test "$PREDICT_CODE" = "200"

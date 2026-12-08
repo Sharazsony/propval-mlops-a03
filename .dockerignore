@@ -1,0 +1,23 @@
+# Keep the Docker build context small. data/ and artifacts/ are intentionally
+# NOT excluded: the Astro image and the lean API image both need them.
+.git
+.env
+*.pem
+.venv
+.astro
+.kiro
+.pytest_cache
+airflow_settings.yaml
+airflow.db
+airflow.cfg
+webserver_config.py
+logs/
+**/__pycache__
+**/*.pyc
+frontend/
+client/
+aws/
+terraform/
+docs/
+README.md
+docs

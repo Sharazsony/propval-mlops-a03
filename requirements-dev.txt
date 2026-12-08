@@ -1,0 +1,7 @@
+# Local development extras (frontend, test client, SageMaker scripting).
+# Not needed inside the API or Astro images.
+streamlit==1.68.0
+httpx==0.29.0
+requests==2.34.2
+sagemaker==3.31.0
+python-dotenv==1.2.4
