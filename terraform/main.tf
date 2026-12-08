@@ -305,6 +305,17 @@ resource "aws_lambda_function_url" "proxy" {
   authorization_type = "NONE"
 }
 
+# Since late 2025 a public Lambda Function URL needs both lambda:InvokeFunctionUrl
+# (added by aws_lambda_function_url) and lambda:InvokeFunction. Provider 5.99 has
+# no invoked_via_function_url condition, so this broader statement is used only for
+# the short test and is removed by terraform destroy.
+resource "aws_lambda_permission" "url_invoke" {
+  statement_id  = "AllowPublicInvokeForFunctionUrl"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.proxy.function_name
+  principal     = "*"
+}
+
 # ---------------------------------------------------------------------------
 # EC2 instance running the FastAPI container
 # ---------------------------------------------------------------------------
