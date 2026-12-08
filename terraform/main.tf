@@ -226,13 +226,13 @@ resource "aws_sagemaker_code_repository" "propval" {
   }
 }
 
+# platform_identifier omitted: pinned aws provider 5.99 only accepts retired AL2 values, so let AWS use its current default platform.
 resource "aws_sagemaker_notebook_instance" "propval" {
   name                    = "${var.project_name}-notebook"
   instance_type           = "ml.t3.medium"
   role_arn                = aws_iam_role.sagemaker.arn
   volume_size             = 5
   default_code_repository = aws_sagemaker_code_repository.propval.code_repository_name
-  platform_identifier     = "notebook-al2023-v1"
 
   tags = {
     Name    = "${var.project_name}-notebook"
