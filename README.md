@@ -222,7 +222,7 @@ Click `Open JupyterLab`, start a `Terminal`, and run exactly:
 cd ~/SageMaker/propval-mlops-a03 && source activate python3 && pip install -q "numpy<2" "scikit-learn==1.2.1" "sagemaker>=2.200,<3" && python aws/notebook_train_and_deploy.py
 ```
 
-The `python3` environment is the default conda env on `notebook-al2-v3`. The
+The `python3` environment is the default conda env on `notebook-al2023-v1`. The
 scikit-learn pin is required because the SageMaker sklearn `1.2-1` serving
 container ships scikit-learn 1.2.1; the script refuses to run with any other
 version. It rebuilds the deterministic 60/20/10/10 split, trains the

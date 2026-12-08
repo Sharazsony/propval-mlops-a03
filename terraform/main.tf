@@ -232,7 +232,7 @@ resource "aws_sagemaker_notebook_instance" "propval" {
   role_arn                = aws_iam_role.sagemaker.arn
   volume_size             = 5
   default_code_repository = aws_sagemaker_code_repository.propval.code_repository_name
-  platform_identifier     = "notebook-al2-v3"
+  platform_identifier     = "notebook-al2023-v1"
 
   tags = {
     Name    = "${var.project_name}-notebook"

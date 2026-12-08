@@ -171,7 +171,7 @@ Open that URL, then click `Open JupyterLab`. Start a `Terminal` and run exactly:
 cd ~/SageMaker/propval-mlops-a03 && source activate python3 && pip install -q "numpy<2" "scikit-learn==1.2.1" "sagemaker>=2.200,<3" && python aws/notebook_train_and_deploy.py
 ```
 
-The `python3` conda environment is the default one on `notebook-al2-v3`. The pip
+The `python3` conda environment is the default one on `notebook-al2023-v1`. The pip
 line is required: the SageMaker scikit-learn `1.2-1` serving container ships
 scikit-learn 1.2.1, so the model has to be pickled with the same version or the
 endpoint fails to load it. The script checks this at startup and stops with that
