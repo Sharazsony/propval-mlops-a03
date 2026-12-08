@@ -281,7 +281,7 @@ resource "aws_lambda_function" "proxy" {
   description      = "Validates requests and proxies them to the PropVal API on EC2"
   role             = aws_iam_role.lambda.arn
   runtime          = "python3.12"
-  handler          = "lambda_function.handler"
+  handler          = "lambda_function.lambda_handler"
   filename         = data.archive_file.lambda_zip.output_path
   source_code_hash = data.archive_file.lambda_zip.output_base64sha256
   timeout          = 30
