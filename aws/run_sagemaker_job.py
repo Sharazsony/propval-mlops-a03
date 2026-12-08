@@ -110,7 +110,7 @@ def main() -> None:
     print(f"Training job finished: {estimator.latest_training_job.name}")
 
     serverless_config = ServerlessInferenceConfig(
-        memory_size_in_bytes=2048,
+        memory_size_in_mb=2048,
         max_concurrency=2,
     )
     predictor = estimator.deploy(

@@ -282,7 +282,7 @@ def main() -> None:
         sagemaker_session=sagemaker_session,
     )
     serverless_config = ServerlessInferenceConfig(
-        memory_size_in_bytes=2048,
+        memory_size_in_mb=2048,
         max_concurrency=2,
     )
 
